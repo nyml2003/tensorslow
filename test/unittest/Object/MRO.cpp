@@ -1,6 +1,6 @@
 #include <memory>
 // NOLINTBEGIN(*)
-#include "../test_default.h"
+#include "../TestFramework.h"
 
 #include "../Collections/Collections.h"
 #include "ByteCode/ByteCode.h"
@@ -13,7 +13,7 @@
 using namespace tensorslow::Object;       // NOLINT
 using namespace tensorslow::Collections;  // NOLINT
 
-class MROTest : public ::testing::Test {
+class MROTest : public ts::test::Test {
  protected:
   void SetUp() override {
     // 初始化操作，如创建测试对象等

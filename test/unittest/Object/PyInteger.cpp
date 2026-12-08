@@ -1,7 +1,7 @@
 #include "Object/Number/PyInteger.h"
 #include <memory>
 // NOLINTBEGIN(*)
-#include "../test_default.h"
+#include "../TestFramework.h"
 
 #include "../Collections/Collections.h"
 #include "ByteCode/ByteCode.h"
@@ -15,7 +15,7 @@ using namespace tensorslow::Collections;
 
 namespace tensorslow::Object {
 
-class PyIntegerTest : public ::testing::Test {
+class PyIntegerTest : public ts::test::Test {
  protected:
   void SetUp() override {
     // 初始化操作，如创建测试对象等
@@ -120,8 +120,4 @@ TEST_F(PyIntegerTest, TestSerialize) {
 
 }  // namespace tensorslow::Object
 
-int main(int argc, char** argv) {
-  ::testing::InitGoogleTest(&argc, argv);
-  return RUN_ALL_TESTS();
-}
 // NOLINTEND(*)

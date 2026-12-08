@@ -6,5 +6,5 @@ add_executable(
 )
 set_target_properties(${test_name} PROPERTIES COMPILE_FLAGS "")
 # gtest
-target_link_libraries(${test_name} tensorslow_common gtest gtest_main)
+target_link_libraries(${test_name} tensorslow_common tensorslow_testframework)
 add_test(NAME ${test_name} COMMAND ${test_name})

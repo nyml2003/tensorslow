@@ -1,11 +1,10 @@
-# # 针对当前 CPU 的指令集优化
-# set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -march=native")
-# set(CMAKE_C_FLAGS_RELEASE "${CMAKE_C_FLAGS_RELEASE} -march=native")
-
-# # 向量化和数学优化
-# set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -ffast-math -ftree-vectorize")
-# set(CMAKE_C_FLAGS_RELEASE "${CMAKE_C_FLAGS_RELEASE} -ffast-math -ftree-vectorize")
-
+# 针对当前 CPU 的指令集扩展（AVX2/AVX-512 等）。
+# 默认关闭以保证 Nix 产物可复现；本机跑基准时用 -DTENSORSLOW_NATIVE=ON 打开。
+option(TENSORSLOW_NATIVE "用 -march=native 编译（可复现性会让步于性能）" OFF)
+if (TENSORSLOW_NATIVE AND NOT MSVC)
+    add_compile_options(-march=native)
+    message(STATUS "已启用 -march=native")
+endif()
 
 # 链接时间优化
 include(CheckIPOSupported)

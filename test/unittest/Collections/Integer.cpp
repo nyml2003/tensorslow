@@ -1,7 +1,6 @@
 // NOLINTBEGIN(*)
 #include "Collections/Integer/Integer.h"
-#include <gtest/gtest.h>
-#include "../test_default.h"
+#include "../TestFramework.h"
 #include "Collections/Integer/IntegerHelper.h"
 
 #include "Collections.h"

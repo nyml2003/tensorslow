@@ -24,10 +24,9 @@
         # 同时把下面 mkPackage 的 cxxStandard 改成 "23"。
         gcc = pkgs.gcc;
         python = pkgs.python3;
-        gtest = pkgs.gtest;
       };
 
-      # 只把需要的文件拷进 store：排除构建产物、nix 输出、ANTLR 生成物
+      # 只把需要的文件拷进 store：排除构建产物与 nix 输出
       mkSrc = pkgs: pkgs.lib.cleanSourceWith {
         src = ./.;
         filter = path: type:
@@ -43,7 +42,7 @@
             "compile_commands.json"
           ])
           && !(nixpkgs.lib.hasPrefix "result-" base)
-          && !(nixpkgs.lib.hasInfix "antlr-runtime/generated" path);
+          ;
       };
 
       mkPackage = pkgs: pkgs.callPackage ./nix/package.nix {
@@ -80,7 +79,6 @@
               pkgs.ninja
               tk.gcc
               tk.python
-              tk.gtest        # 让 find_package(GTest) 直接命中，不用联网 FetchContent
               pkgs.clang-tools # 仓库自带 .clangd / .clang-tidy / .clang-format
               pkgs.gdb         # 排查崩溃（本项目验证过的几个崩溃点都用得上）
             ];

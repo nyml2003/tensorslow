@@ -1,5 +1,6 @@
 // NOLINTBEGIN(*)
-#include "../test_default.h"
+#include <cstring>
+#include "../TestFramework.h"
 
 #include "Collections/List.h"
 

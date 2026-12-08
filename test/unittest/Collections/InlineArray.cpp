@@ -1,6 +1,6 @@
 #include <cstdint>
 
-#include "../test_default.h"
+#include "../TestFramework.h"
 
 #include "Collections/InlineArray.h"
 

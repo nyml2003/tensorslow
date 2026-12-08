@@ -2,7 +2,7 @@
 #include <memory>
 #include <string>
 // NOLINTBEGIN(*)
-#include "../test_default.h"
+#include "../TestFramework.h"
 
 #include "Function/BuiltinFunction.h"
 #include "Object/Container/PyList.h"
@@ -51,7 +51,7 @@ PyObjPtr MakeRejectExecutor(const std::string& reason) {
 }
 }  // namespace
 
-class EventLoopTest : public ::testing::Test {
+class EventLoopTest : public ts::test::Test {
  protected:
   void SetUp() override {
     LoadBootstrapClasses();

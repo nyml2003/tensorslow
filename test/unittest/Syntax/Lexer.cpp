@@ -5,7 +5,7 @@
 #include <utility>
 #include <vector>
 
-#include "../test_default.h"
+#include "../TestFramework.h"
 
 #include "Syntax/Lexer.h"
 #include "Syntax/Token.h"

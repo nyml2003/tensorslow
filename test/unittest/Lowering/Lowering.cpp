@@ -1,7 +1,7 @@
 #include <stdexcept>
 #include <string>
 
-#include "../test_default.h"
+#include "../TestFramework.h"
 
 #include "IR/IRHelper.h"
 #include "Lowering/Lowering.h"
@@ -15,14 +15,14 @@ namespace {
 // 编译并执行一段类 JS 源码，返回它打印出来的内容
 std::string RunJavaScript(const std::string& source) {
   auto code = Lowering::CompileJavaScript(source, "testModule");
-  testing::internal::CaptureStdout();
+  ts::test::CaptureStdout();
   Runtime::VirtualMachine::Run(code);
-  return testing::internal::GetCapturedStdout();
+  return ts::test::GetCapturedStdout();
 }
 
 }  // namespace
 
-class LoweringTest : public ::testing::Test {
+class LoweringTest : public ts::test::Test {
  protected:
   void SetUp() override {
     Object::LoadBootstrapClasses();

@@ -1,7 +1,7 @@
 #include <cstdint>
 #include <string>
 
-#include "../test_default.h"
+#include "../TestFramework.h"
 
 #include "Collections/Utf8StringBuilder.h"
 

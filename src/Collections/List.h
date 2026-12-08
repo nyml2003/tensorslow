@@ -317,7 +317,8 @@ void List<T>::Push(T element) {
   if (Full()) {
     Expand();
   }
-  elements[size] = element;
+  // 移动而不是拷贝：T 常见是 shared_ptr，每次拷贝就是一次原子加减
+  elements[size] = std::move(element);
   size++;
 }
 template <typename T>
@@ -326,7 +327,7 @@ T List<T>::Pop() {
     throw std::runtime_error("List::Pop: List is empty");
   }
   size--;
-  return elements[size];
+  return std::move(elements[size]);
 }
 template <typename T>
 List<T> List<T>::Pop(Index k) {

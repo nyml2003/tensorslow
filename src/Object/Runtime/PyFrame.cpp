@@ -58,7 +58,10 @@ PyFramePtr CreateFrameWithPyFunction(
 ) {
   auto code = function->Code();
   auto globals = function->Globals();
-  auto locals = CreatePyDict()->as<PyDictionary>();
+  // 函数体的变量走 LOAD_FAST/STORE_FAST（fastLocals），locals 字典只有在
+  // 出现动态名字（LOAD_NAME/STORE_NAME）时才需要。原实现每次调用都建一个，
+  // 而实际绝大多数函数永远用不到——改成惰性创建。
+  PyDictPtr locals = nullptr;
   Index nLocals = code->NLocals();
   for (Index i = arguments->Length(); i < nLocals; i++) {
     arguments->Append(PyNone::Instance());
@@ -83,6 +86,16 @@ Index PyFrame::ProgramCounter() const {
 }
 
 PyDictPtr PyFrame::CurrentLocals() const {
+  if (locals == nullptr) {
+    const_cast<PyFrame*>(this)->locals = CreatePyDict()->as<PyDictionary>();
+  }
+  return locals;
+}
+
+PyDictPtr PyFrame::EnsureLocals() {
+  if (locals == nullptr) {
+    locals = CreatePyDict()->as<PyDictionary>();
+  }
   return locals;
 }
 
@@ -95,7 +108,7 @@ PyListPtr PyFrame::CurrentFastLocals() const {
 }
 
 PyListPtr PyFrame::DumpStack() const {
-  return CreatePyList(stack.GetContent());
+  return stack.Snapshot();
 }
 
 PyInstPtr PyFrame::Instruction() const {
@@ -426,6 +439,8 @@ PyObjPtr PyFrame::Eval() {  // NOLINT(readability-function-cognitive-complexity)
   const PyListPtr names = code->Names();
   const PyDictPtr builtins = Runtime::VirtualMachine::Instance().Builtins();
   const Index instCount = insts->Length();
+  // 操作数栈深度不会超过指令数，一次预留到位，避免运行期反复扩容
+  stack.Reserve(static_cast<std::size_t>(instCount));
 
   while (programCounter < instCount) {
     // 指令列表里只会放 PyInst（见 ParseByteCode），可以直接静态向下转型，
@@ -684,7 +699,7 @@ PyObjPtr PyFrame::Eval() {  // NOLINT(readability-function-cognitive-complexity)
       }
       case ByteCode::CALL_FUNCTION: {
         auto argumentCount = std::get<Index>(oprt);
-        auto argList = CreatePyList(stack.Top(argumentCount));
+        auto argList = stack.PopTop(argumentCount);
         auto func = stack.Pop();
         auto result = Runtime::Evaluator::InvokeCallable(func, argList);
         stack.Push(result);
@@ -714,7 +729,7 @@ PyObjPtr PyFrame::Eval() {  // NOLINT(readability-function-cognitive-complexity)
         auto index = std::get<Index>(oprt);
         auto key = names->GetItemRef(index);
         auto value = stack.Pop();
-        locals->Put(key, value);
+        EnsureLocals()->Put(key, value);
         NextProgramCounter();
         break;
       }
@@ -723,7 +738,7 @@ PyObjPtr PyFrame::Eval() {  // NOLINT(readability-function-cognitive-complexity)
         auto key = names->GetItemRef(index);
         // LEGB rule: local -> enclosing -> global -> built-in
         // 每个作用域只用一次 TryGet（原实现是 contains + getitem 双重查询）
-        PyObjPtr value = locals->TryGet(key);
+        PyObjPtr value = EnsureLocals()->TryGet(key);
         if (value == nullptr) {
           value = globals->TryGet(key);
         }

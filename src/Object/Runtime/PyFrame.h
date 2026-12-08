@@ -1,7 +1,7 @@
 #ifndef TENSORSLOW_OBJECT_PYFRAME_H
 #define TENSORSLOW_OBJECT_PYFRAME_H
 
-#include "Collections/Stack.h"
+#include "Runtime/ValueStack.h"
 #include "Object/Container/PyDictionary.h"
 #include "Object/Container/PyList.h"
 #include "Object/Core/CoreHelper.h"
@@ -18,7 +18,7 @@ using PyFramePtr = std::shared_ptr<PyFrame>;
 
 class PyFrame : public PyObject {
  private:
-  Collections::Stack<PyObjPtr> stack;
+  Runtime::ValueStack stack;
   Index programCounter;
 
   PyCodePtr code;
@@ -56,6 +56,9 @@ class PyFrame : public PyObject {
   PyObjPtr StackPop() { return stack.Pop(); }
 
   PyDictPtr CurrentLocals() const;
+
+  // 惰性创建局部变量字典（函数帧通常用不到，见 CreateFrameWithPyFunction）
+  PyDictPtr EnsureLocals();
 
   PyDictPtr CurrentGlobals() const;
 

@@ -12,7 +12,6 @@
 , cmake
 , ninja
 , python3
-, gtest
 , src
 , cxxStandard ? "20"
 , withTests ? true
@@ -30,8 +29,6 @@ stdenv.mkDerivation (finalAttrs: {
     ninja
     python3   # checkPhase 里跑 tools/test_js.py
   ];
-
-  buildInputs = lib.optionals withTests [ gtest ];
 
   # 注意：nixpkgs 的 CMake 钩子固定把构建树放在 ./build，
   # 所以下面 check/install 阶段都按 build/ 取产物，而不是 build/Release/。

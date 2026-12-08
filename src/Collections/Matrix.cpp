@@ -230,32 +230,38 @@ Matrix Matrix::Reshape(Index newRows, Index newCols) const {
 }
 
 Matrix Matrix::MatrixMultiply(const Matrix& other) const {
-  const Index M = rows;
-  const Index N = other.cols;
-  const Index K = cols;
-  const Index tile_size = 64;  // 根据缓存大小调整（如 L1 缓存 32KB
-                               // 时，tile_size=64 对于 double 类型）
+  if (cols != other.rows) {
+    throw std::invalid_argument(
+      "Matrix::MatrixMultiply: inner dimensions must match"
+    );
+  }
+  const Index rowsCount = rows;
+  const Index inner = cols;
+  const Index colsCount = other.cols;
 
-  Matrix result(M, N);
+  Matrix result(rowsCount, colsCount);
+  // 裸指针直写：原来的实现每个元素都走带边界检查的 List::Get/Set，
+  // 一次乘加要做 4 次检查，实测只有 ~36 MFLOPS。
+  // 现在的内层循环对 j 连续，GCC -O3 可以自动向量化。
+  const double* lhs = data.Data();
+  const double* rhs = other.data.Data();
+  double* out = result.data.Data();
 
-  // 分块循环
-  for (Index ii = 0; ii < M; ii += tile_size) {
-    for (Index jj = 0; jj < N; jj += tile_size) {
-      for (Index kk = 0; kk < K; kk += tile_size) {
-        // 处理分块矩阵：A[ii..ii+tile_size][kk..kk+tile_size]
-        // 与 B[kk..kk+tile_size][jj..jj+tile_size]
-        for (Index i = ii; i < std::min(ii + tile_size, M); ++i) {
-          for (Index k = kk; k < std::min(kk + tile_size, K); ++k) {
-            // 内层循环 j 连续访问 B[k][j]
-            for (Index j = jj; j < std::min(jj + tile_size, N); ++j) {
-              result.Set(i, j, result.At(i, j) + (At(i, k) * other.At(k, j)));
-            }
-          }
+  constexpr Index kTile = 128;
+  for (Index row = 0; row < rowsCount; ++row) {
+    double* __restrict outRow = out + (row * colsCount);
+    const double* __restrict lhsRow = lhs + (row * inner);
+    for (Index kBlock = 0; kBlock < inner; kBlock += kTile) {
+      const Index kEnd = std::min(kBlock + kTile, inner);
+      for (Index k = kBlock; k < kEnd; ++k) {
+        const double scale = lhsRow[k];
+        const double* __restrict rhsRow = rhs + (k * colsCount);
+        for (Index col = 0; col < colsCount; ++col) {
+          outRow[col] += scale * rhsRow[col];
         }
       }
     }
   }
-
   return result;
 }
 

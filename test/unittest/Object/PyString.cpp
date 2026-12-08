@@ -1,7 +1,7 @@
 // NOLINTBEGIN(*)
 #include <memory>
 
-#include "../test_default.h"
+#include "../TestFramework.h"
 
 #include "../Collections/Collections.h"
 #include "Object.h"
@@ -11,7 +11,7 @@ using namespace tensorslow::Collections;
 
 namespace tensorslow::Object {
 
-class PyStringTest : public ::testing::Test {
+class PyStringTest : public ts::test::Test {
  protected:
   void SetUp() override {
     str1 = std::dynamic_pointer_cast<PyString>(
