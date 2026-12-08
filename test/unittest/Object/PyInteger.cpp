@@ -19,9 +19,9 @@ class PyIntegerTest : public ::testing::Test {
  protected:
   void SetUp() override {
     // 初始化操作，如创建测试对象等
-    integer1 = std::dynamic_pointer_cast<PyInteger>(CreatePyInteger(10ULL));
-    integer2 = std::dynamic_pointer_cast<PyInteger>(CreatePyInteger(20ULL));
-    integer3 = std::dynamic_pointer_cast<PyInteger>(CreatePyInteger(10ULL));
+    integer1 = std::dynamic_pointer_cast<PyInteger>(CreatePyInteger(Index(10)));
+    integer2 = std::dynamic_pointer_cast<PyInteger>(CreatePyInteger(Index(20)));
+    integer3 = std::dynamic_pointer_cast<PyInteger>(CreatePyInteger(Index(10)));
   }
 
   PyIntPtr integer1;

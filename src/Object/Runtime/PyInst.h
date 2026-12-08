@@ -18,7 +18,7 @@ class PyInst : public PyObject {
 
   [[nodiscard]] ByteCode Code() const;
 
-  [[nodiscard]] OperandKind Operand() const;
+  [[nodiscard]] const OperandKind& Operand() const;
 };
 
 using PyInstPtr = std::shared_ptr<PyInst>;

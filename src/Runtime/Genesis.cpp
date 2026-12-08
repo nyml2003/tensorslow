@@ -49,6 +49,9 @@ Object::PyDictPtr Genesis() {
     Object::CreatePyString("iter"), CreatePyNativeFunction(Function::Iter)
   );
   builtins->Put(
+    Object::CreatePyString("intdiv"), CreatePyNativeFunction(Function::IntDiv)
+  );
+  builtins->Put(
     Object::CreatePyString("str"), CreatePyNativeFunction(Object::Str)
   );
   builtins->Put(

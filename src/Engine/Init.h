@@ -6,6 +6,7 @@
 #define TENSORSLOW_ENGINE_INIT_H
 #include "Collections/String/BytesHelper.h"
 #include "Generation/Generator.h"
+#include "Lowering/Lowering.h"
 #include "IR/IRHelper.h"
 #include "Python3Lexer.h"
 #include "Python3Parser.h"
@@ -20,6 +21,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 
 namespace tensorslow {
 void DefineOption() {
@@ -33,11 +35,19 @@ void DefineOption() {
         bool file_exists = std::filesystem::exists(value);
         std::string extension =
           std::filesystem::path(value).extension().string();
-        bool is_py = extension == ".py" || extension == ".pyc";
+        bool is_py = extension == ".py" || extension == ".pyc" ||
+                      extension == ".js";
         bool is_regular = std::filesystem::is_regular_file(value);
         return file_exists && is_py && is_regular;
       },
       "", "单文件模式，指定要解析的文件"
+    ),
+    OptionConvention(
+      "syntax",
+      [](const std::string& value) {
+        return value == "js" || value == "python";
+      },
+      "python", "前端语法：python（ANTLR）或 js（手写前端）"
     ),
     OptionConvention(
       "show_ast",
@@ -141,7 +151,8 @@ void ValidateOptions() {
     else
       mode = "compile";
 
-    if ((mode == "interpret" && ext != ".py") ||
+    const bool isJs = ext == ".js" && Config::Get("syntax") == "js";
+    if ((mode == "interpret" && ext != ".py" && !isJs) ||
         (mode == "interpret_bytecode" && ext != ".pyc") ||
         (mode == "compile" && ext != ".py")) {
       ConsoleTerminal::get_instance().error(
@@ -176,6 +187,22 @@ antlr4::ANTLRInputStream* CreateANTLRInputStream() {
 
 void DestroyANTLRInputStream(antlr4::ANTLRInputStream* input) {
   delete input;
+}
+
+std::string ReadSourceText() {
+  if (Config::Has("file")) {
+    std::ifstream file(Config::Get("file"));
+    std::stringstream buffer;
+    buffer << file.rdbuf();
+    return buffer.str();
+  }
+  return Config::Get("source");
+}
+
+// 新前端：类 JS 语法 → 词法/语法/降级 → 字节码，全程不经过 ANTLR
+Object::PyCodePtr CompileJavaScript(const std::string& source,
+                                    const std::string& moduleName) {
+  return Lowering::CompileJavaScript(source, moduleName);
 }
 
 Object::PyCodePtr Compile(antlr4::ANTLRInputStream* inputStream) {
@@ -232,6 +259,16 @@ void Interpret(const tensorslow::Object::PyCodePtr& code) {
 }
 
 void HandleInterpret() {
+  const std::string moduleName = Config::Has("file") ? Config::Get("file")
+                                                   : "temporaryModule";
+  if (Config::Get("syntax") == "js") {
+    auto code = CompileJavaScript(ReadSourceText(), moduleName);
+    if (Config::Has("show_bc")) {
+      Object::PrintCode(code);
+    }
+    Interpret(code);
+    return;
+  }
   auto* inputStream = CreateANTLRInputStream();
   auto code = Compile(inputStream);
   DestroyANTLRInputStream(inputStream);

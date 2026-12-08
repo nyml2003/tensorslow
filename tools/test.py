@@ -50,8 +50,12 @@ def parse_args():
 
 
 def run_test_suite(build_type, test_dir, suite_name):
-    frontend_exe = os.path.join(f"build/{build_type}", "tensorslow_compiler.exe")
-    backend_exe = os.path.join(f"build/{build_type}", "tensorslow_interpreter.exe")
+    exe_suffix = ".exe" if os.name == "nt" else ""
+    # 允许用 TS_BIN_DIR 覆盖产物目录：Nix 构建里 CMake 固定把产物放在 build/，
+    # 本地开发则沿用 build/<BuildType>/。
+    bin_dir = os.environ.get("TS_BIN_DIR", f"build/{build_type}")
+    frontend_exe = os.path.join(bin_dir, "tensorslow_compiler" + exe_suffix)
+    backend_exe = os.path.join(bin_dir, "tensorslow_interpreter" + exe_suffix)
 
     # 检查编译器和解释器是否存在
     if not os.path.exists(frontend_exe):

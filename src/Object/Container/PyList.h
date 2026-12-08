@@ -55,6 +55,8 @@ class PyList : public PyObject {
   bool Contains(const PyObjPtr& obj) const { return value.Contains(obj); }
   Index IndexOf(const PyObjPtr& obj) const { return value.IndexOf(obj); }
   PyObjPtr GetItem(Index index) const { return value[index]; }
+  // 只读引用版本：解释器的取值热路径上每省一次 shared_ptr 计数都很值
+  const PyObjPtr& GetItemRef(Index index) const { return value[index]; }
   PyObjPtr GetSlice(const PySlicePtr& slice) const;
   void SetItem(Index index, const PyObjPtr& obj) { value.Set(index, obj); }
   PyObjPtr Prepend(const PyObjPtr& obj) {

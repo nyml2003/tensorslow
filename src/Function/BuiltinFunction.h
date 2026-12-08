@@ -16,6 +16,9 @@ Object::PyObjPtr Shuffle(const Object::PyObjPtr& args);
 void DebugPrint(const Object::PyObjPtr& obj);
 Object::PyObjPtr Print(const Object::PyObjPtr& args);
 Object::PyObjPtr Len(const Object::PyObjPtr& args);
+
+// 整除：类 JS 语法里 // 是注释，所以整除用内建函数 intdiv(a, b)
+Object::PyObjPtr IntDiv(const Object::PyObjPtr& args);
 Object::PyObjPtr Next(const Object::PyObjPtr& args);
 Object::PyObjPtr Iter(const Object::PyObjPtr& args);
 Object::PyObjPtr Time(const Object::PyObjPtr& args);

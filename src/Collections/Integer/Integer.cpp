@@ -8,6 +8,35 @@ namespace tensorslow::Collections {
 Integer::Integer(const List<uint32_t>& _parts, bool _sign)
   : parts(_parts), sign(_sign) {}
 Integer::Integer() = default;
+
+// 热路径用：直接读 parts，不产生任何拷贝
+bool Integer::TryToI64(int64_t& out) const {
+  const auto size = parts.Size();
+  if (size > 4) {
+    return false;  // 超过 4 段说明可能超出 int64
+  }
+  // 用 uint64 累加，避免有符号左移溢出（4 段刚好 64 位）
+  uint64_t magnitude = 0;
+  for (Index i = 0; i < size; ++i) {
+    magnitude = (magnitude << radix) | parts.Get(i);
+  }
+  constexpr uint64_t kI64Max = static_cast<uint64_t>(INT64_MAX);
+  if (sign) {
+    // -INT64_MIN 无法用 int64 表示，先判断再取负
+    if (magnitude > kI64Max + 1U) {
+      return false;
+    }
+    out = (magnitude == kI64Max + 1U) ? INT64_MIN
+                                      : -static_cast<int64_t>(magnitude);
+    return true;
+  }
+  if (magnitude > kI64Max) {
+    return false;
+  }
+  out = static_cast<int64_t>(magnitude);
+  return true;
+}
+
 bool Integer::Sign() const {
   return sign;
 }
@@ -417,7 +446,8 @@ Integer Integer::RightShift(const Integer& rhs) const {
   if (bitShift == 0) {
     return result;
   }
-  uint32_t overflowPicker = (1 << (bitShift + 1)) - 1;
+  // bitShift < radix(16)，用无符号字面量避免 int -> uint32_t 的窄化警告
+  uint32_t overflowPicker = static_cast<uint32_t>((1U << (bitShift + 1)) - 1U);
   for (Index i = result.parts.Size() - 2; (~i) != 0U; i--) {
     uint32_t high = result.parts.Get(i);
     uint32_t low = result.parts.Get(i + 1);

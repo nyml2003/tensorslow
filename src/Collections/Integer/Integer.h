@@ -21,6 +21,9 @@ class Integer {
   explicit Integer();
   explicit Integer(const List<uint32_t>& _parts, bool _sign);
   [[nodiscard]] List<uint32_t> Data() const;
+  // 不拷贝底层 parts 的小整数快速取值：超过 4 段（即超出 int64 范围）返回 false。
+  // Data() 会整段拷贝一次 List，热路径上不能用它。
+  [[nodiscard]] bool TryToI64(int64_t& out) const;
   [[nodiscard]] bool Sign() const;
   [[nodiscard]] IntSign GetSign() const;
   [[nodiscard]] String ToHexString() const;

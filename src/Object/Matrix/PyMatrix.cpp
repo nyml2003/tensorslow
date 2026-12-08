@@ -314,10 +314,12 @@ PyObjPtr MatrixKlass::pow(const PyObjPtr& lhs, const PyObjPtr& rhs) {
   }
   // 快速幂
   auto matrix = lhs->as<PyMatrix>();
-  auto power = rhs->as<PyInteger>()->ToU64();
-  if (power < 0) {
+  // 必须先判负再转无符号：ToU64() 对负数会给出巨大的值，
+  // 转成 uint64_t 之后 power < 0 恒为假（原写法是死代码）
+  if (rhs->as<PyInteger>()->GetSign() == Collections::Integer::IntSign::Negative) {
     throw std::runtime_error("MatrixKlass::pow(): n is less than 0");
   }
+  auto power = rhs->as<PyInteger>()->ToU64();
   auto result = Eye(CreatePyList({lhs->as<PyMatrix>()->Shape()->GetItem(0)}))
                   ->as<PyMatrix>();
   // 快速幂算法

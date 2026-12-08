@@ -69,7 +69,8 @@ endforeach()
 
 foreach(target tensorslow_compiler tensorslow_interpreter tensorslow_engine)
     target_link_options(${target} PRIVATE
-        $<$<CXX_COMPILER_ID:GNU,Clang>:-Wl,/OPT:REF>
+        # GNU/Clang 在非 Windows 平台上用的是 GNU ld / lld，/OPT:REF 是 MSVC 链接器语法
+        $<$<AND:$<CXX_COMPILER_ID:GNU,Clang>,$<NOT:$<PLATFORM_ID:Windows>>>:-Wl,--gc-sections>
         $<$<AND:$<CXX_COMPILER_ID:Clang>,$<PLATFORM_ID:Windows>>:-Wl,/OPT:REF>
         $<$<CXX_COMPILER_ID:MSVC>:/OPT:REF>
     )

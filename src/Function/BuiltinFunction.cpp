@@ -101,21 +101,30 @@ Object::PyObjPtr RandInt(const Object::PyObjPtr& args) {
   auto cppRight = right->ToU64();
   std::random_device randomDevice;
   std::mt19937 gen(randomDevice());  // 使用 Mersenne Twister 算法生成随机数
-  std::uniform_int_distribution<unsigned int>
+  // 上面对参数做了 < int32_t 上界的检查，这里用 64 位分布避免
+  // unsigned long -> unsigned int 的窄化（-Wconversion）
+  std::uniform_int_distribution<std::uint64_t>
     dis(  // 生成 [cppLeft, cppRight] 之间的均匀分布
-      static_cast<std::mt19937::result_type>(cppLeft),
-      static_cast<std::mt19937::result_type>(cppRight)
+      cppLeft, cppRight
     );
 
   auto result = dis(gen);
   return Object::CreatePyInteger(static_cast<int64_t>(result));
 }
 
+Object::PyObjPtr IntDiv(const Object::PyObjPtr& args) {
+  CheckNativeFunctionArgumentsWithExpectedLength(args, 2);
+  auto argList = args->as<Object::PyList>();
+  auto left = argList->GetItem(0);
+  auto right = argList->GetItem(1);
+  return left->floordiv(right);
+}
+
 Object::PyObjPtr Sleep(const Object::PyObjPtr& args) {
   CheckNativeFunctionArgumentsWithExpectedLength(args, 1);
   auto seconds =
     args->as<Object::PyList>()->GetItem(0)->as<Object::PyInteger>();
-  if (IsTrue(seconds->lt(Object::CreatePyInteger(0ULL)))) {
+  if (Object::IsTrue(seconds->lt(Object::CreatePyInteger(Index(0))))) {
     seconds->str()->as<Object::PyString>()->Print();
     throw std::runtime_error("Sleep function need non-negative argument");
   }
@@ -358,7 +367,7 @@ Object::PyObjPtr Range(const Object::PyObjPtr& args) {
 
 Object::PyObjPtr Type(const Object::PyObjPtr& args) {
   CheckNativeFunctionArgumentsWithExpectedLength(args, 1);
-  auto obj = args->getitem(Object::CreatePyInteger(0ULL));
+  auto obj = args->getitem(Object::CreatePyInteger(Index(0)));
   return obj->Klass()->Type();
 }
 

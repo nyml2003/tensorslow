@@ -13,52 +13,114 @@
 
 namespace tensorslow::Object {
 
-PyPromise::PyPromise(PyObjPtr executor)
+namespace {
+// 约定一：executor 收到一对 (resolve, reject) —— 下标 0 和 1
+constexpr Index kExecutorResolveArg = 0;
+constexpr Index kExecutorRejectArg = 1;
+// 约定二：调用 resolve(v) / reject(v) 时，值只在下标 0
+constexpr Index kSettledValueArg = 0;
+
+PyObjPtr ArgumentAt(const PyObjPtr& args, Index index) {
+  return args->as<PyList>()->GetItem(index);
+}
+}  // namespace
+
+PyPromise::PyPromise()
   : PyObject(PromiseKlass::Self()),
     state(State::PENDING),
     value(CreatePyNone()),
     onFulfilledCallbacks(CreatePyList()),
-    onRejectedCallbacks(CreatePyList()),
-    executor(std::move(executor)) {}
+    onRejectedCallbacks(CreatePyList()) {}
+
+void PyPromise::EnqueueCallback(
+  const PyObjPtr& callback,
+  const PyObjPtr& settledValue
+) {
+  Runtime::EventLoop::Instance().EnqueueMicroTask(
+    CreatePyNativeFunction([callback, settledValue](const PyObjPtr&) {
+      Runtime::Evaluator::InvokeCallable(
+        callback, CreatePyList({settledValue})
+      );
+      return CreatePyNone();
+    })
+  );
+}
+
+void PyPromise::Settle(State newState, const PyObjPtr& newValue) {
+  PyListPtr callbacks;
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (state != State::PENDING) {
+      return;  // 只允许 settle 一次
+    }
+    state = newState;
+    value = newValue;
+    callbacks =
+      (newState == State::FULFILLED) ? onFulfilledCallbacks
+                                     : onRejectedCallbacks;
+    onFulfilledCallbacks = CreatePyList();
+    onRejectedCallbacks = CreatePyList();
+  }
+  // 这里已经释放了锁：EnqueueMicroTask 会去拿事件循环的锁，而事件循环执行任务时
+  // 又会回来拿 promise 的锁，锁顺序必须一致才不会死锁
+  ForEach(callbacks, [newValue](const PyObjPtr& callback) {
+    PyPromise::EnqueueCallback(callback, newValue);
+  });
+}
+
+void PyPromise::Resolve(const PyObjPtr& newValue) {
+  Settle(State::FULFILLED, newValue);
+}
+
+void PyPromise::Reject(const PyObjPtr& reason) {
+  Settle(State::REJECTED, reason);
+}
+
+PyPromise::State PyPromise::GetState() const {
+  std::lock_guard<std::mutex> lock(mutex);
+  return state;
+}
+
+PyObjPtr PyPromise::GetValue() const {
+  std::lock_guard<std::mutex> lock(mutex);
+  return value;
+}
+
+void PyPromise::RegisterCallbacks(
+  const PyObjPtr& onFulfilled,
+  const PyObjPtr& onRejected
+) {
+  State currentState = State::PENDING;
+  PyObjPtr currentValue;
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    currentState = state;
+    currentValue = value;
+    if (currentState == State::PENDING) {
+      onFulfilledCallbacks->Append(onFulfilled);
+      onRejectedCallbacks->Append(onRejected);
+      return;
+    }
+  }
+  EnqueueCallback(
+    currentState == State::FULFILLED ? onFulfilled : onRejected, currentValue
+  );
+}
 
 PyPromisePtr CreatePyPromise(const PyObjPtr& executor) {
-  auto promise = std::make_shared<PyPromise>(executor);
-  auto self = promise->shared_from_this()->as<PyPromise>();
-  auto resolve = CreatePyNativeFunction([self](const PyObjPtr& args) {
-    auto val = args->as<PyList>()->GetItem(0);
-    if (self->GetState() == PyPromise::State::PENDING) {
-      self->SetState(PyPromise::State::FULFILLED);
-      self->SetValue(val);
-      ForEach(
-        self->GetOnFulfilledCallbacks(),
-        [self](const PyObjPtr& callback) {
-          Runtime::EventLoop::Instance().EnqueueMicroTask(
-            CreatePyNativeFunction([self, callback](const PyObjPtr&) {
-              auto nativeCallback = callback->as<PyNativeFunction>();
-              nativeCallback->Call(CreatePyList({self->GetValue()}));
-              return CreatePyNone();
-            })
-          );
-        }
-      );
-    }
+  auto promise = std::make_shared<PyPromise>();
+  // resolve/reject 持有 promise 的强引用：p.then(f).then(g) 里的中间 promise 只被
+  // “父 promise 的回调表”间接持有（回调里存着子 promise 的 resolve/reject）。
+  // 若这里用 weak_ptr，中间 promise 会在 settle 之前就被析构，整条链静默断掉。
+  //
+  // 这不会形成引用环：promise 自己不持有 resolve/reject（executor 成员已删除），
+  // 环只可能出现在“promise 的成员回调捕获 promise 自己”的时候。
+  auto resolve = CreatePyNativeFunction([promise](const PyObjPtr& args) {
+    promise->Resolve(ArgumentAt(args, kSettledValueArg));
     return CreatePyNone();
   });
-  auto reject = CreatePyNativeFunction([self](const PyObjPtr& args) {
-    auto reason = args->as<PyList>()->GetItem(0);
-    if (self->GetState() == PyPromise::State::PENDING) {
-      self->SetState(PyPromise::State::REJECTED);
-      self->SetValue(reason);
-      ForEach(self->GetOnRejectedCallbacks(), [self](const PyObjPtr& callback) {
-        Runtime::EventLoop::Instance().EnqueueMicroTask(
-          CreatePyNativeFunction([self, callback](const PyObjPtr&) {
-            auto nativeCallback = callback->as<PyNativeFunction>();
-            nativeCallback->Call(CreatePyList({self->GetValue()}));
-            return CreatePyNone();
-          })
-        );
-      });
-    }
+  auto reject = CreatePyNativeFunction([promise](const PyObjPtr& args) {
+    promise->Reject(ArgumentAt(args, kSettledValueArg));
     return CreatePyNone();
   });
 
@@ -73,74 +135,92 @@ PyPromisePtr CreatePyPromise(const PyObjPtr& executor) {
 }
 
 PyPromisePtr PyPromise::Then(const PyObjPtr& onFulfilled) {
-  auto self = shared_from_this()->as<PyPromise>();
-  auto new_executor =
-    CreatePyNativeFunction([self, onFulfilled](const PyObjPtr& args) {
-      auto argList = args->as<PyList>();
-      auto resolve = argList->GetItem(0);
-      auto reject = argList->GetItem(1);
-      auto callback = CreatePyNativeFunction([self, onFulfilled, resolve,
-                                              reject](const PyObjPtr&) {
-        try {
-          auto result = Runtime::Evaluator::InvokeCallable(
-            onFulfilled, CreatePyList({self->GetValue()})
-          );
-          Runtime::Evaluator::InvokeCallable(resolve, CreatePyList({result}));
-          return CreatePyNone();
-        } catch (const std::exception& e) {
-          Runtime::Evaluator::InvokeCallable(
-            reject, CreatePyList({CreatePyString(e.what())})
-          );
+  std::weak_ptr<PyPromise> weakSelf = shared_from_this()->as<PyPromise>();
+
+  auto executor =
+    CreatePyNativeFunction([weakSelf, onFulfilled](const PyObjPtr& args) {
+      auto resolve = ArgumentAt(args, kExecutorResolveArg);
+      auto reject = ArgumentAt(args, kExecutorRejectArg);
+
+      // 上游 fulfilled：用 onFulfilled 的返回值 settle 下游；抛异常则 reject 下游
+      auto onSettled = CreatePyNativeFunction(
+        [onFulfilled, resolve, reject](const PyObjPtr& callbackArgs) {
+          try {
+            auto result = Runtime::Evaluator::InvokeCallable(
+              onFulfilled,
+              CreatePyList({ArgumentAt(callbackArgs, kSettledValueArg)})
+            );
+            Runtime::Evaluator::InvokeCallable(resolve, CreatePyList({result}));
+          } catch (const std::exception& e) {
+            Runtime::Evaluator::InvokeCallable(
+              reject, CreatePyList({CreatePyString(e.what())})
+            );
+          }
           return CreatePyNone();
         }
-      });
-      if (self->state == State::FULFILLED) {
-        Runtime::EventLoop::Instance().EnqueueMicroTask(callback);
-      } else if (self->state == State::REJECTED) {
-        Runtime::Evaluator::InvokeCallable(
-          reject, CreatePyList({self->GetValue()})
-        );
-      } else {
-        self->onFulfilledCallbacks->Append(callback);
+      );
+
+      // 上游 rejected：不执行 onFulfilled，直接把 reason 透传给下游
+      auto onRejected =
+        CreatePyNativeFunction([reject](const PyObjPtr& callbackArgs) {
+          Runtime::Evaluator::InvokeCallable(
+            reject,
+            CreatePyList({ArgumentAt(callbackArgs, kSettledValueArg)})
+          );
+          return CreatePyNone();
+        });
+
+      if (auto self = weakSelf.lock()) {
+        self->RegisterCallbacks(onSettled, onRejected);
       }
       return CreatePyNone();
     });
-  return CreatePyPromise(new_executor);
+  return CreatePyPromise(executor);
 }
 
 PyPromisePtr PyPromise::Catch(const PyObjPtr& onRejected) {
-  auto self = shared_from_this()->as<PyPromise>();
-  auto new_executor =
-    CreatePyNativeFunction([self, onRejected](const PyObjPtr& args) {
-      auto argList = args->as<PyList>();
-      auto resolve = argList->GetItem(0);
-      auto reject = argList->GetItem(1);
-      auto callback = CreatePyNativeFunction([self, onRejected, reject,
-                                              resolve](const PyObjPtr&) {
-        try {
-          auto result = Runtime::Evaluator::InvokeCallable(
-            onRejected, CreatePyList({self->GetValue()})
-          );
-          Runtime::Evaluator::InvokeCallable(resolve, CreatePyList({result}));
-          return CreatePyNone();
-        } catch (const std::exception& e) {
+  std::weak_ptr<PyPromise> weakSelf = shared_from_this()->as<PyPromise>();
+
+  auto executor =
+    CreatePyNativeFunction([weakSelf, onRejected](const PyObjPtr& args) {
+      auto resolve = ArgumentAt(args, kExecutorResolveArg);
+      auto reject = ArgumentAt(args, kExecutorRejectArg);
+
+      // 上游 fulfilled：catch 不拦截，value 直接透传给下游 resolve。
+      // 原实现漏了这一支，导致 .catch() 之后的下游 promise 永远 PENDING
+      auto onFulfilled =
+        CreatePyNativeFunction([resolve](const PyObjPtr& callbackArgs) {
           Runtime::Evaluator::InvokeCallable(
-            reject, CreatePyList({CreatePyString(e.what())})
+            resolve,
+            CreatePyList({ArgumentAt(callbackArgs, kSettledValueArg)})
           );
+          return CreatePyNone();
+        });
+
+      auto onSettled = CreatePyNativeFunction(
+        [onRejected, resolve, reject](const PyObjPtr& callbackArgs) {
+          try {
+            auto result = Runtime::Evaluator::InvokeCallable(
+              onRejected,
+              CreatePyList({ArgumentAt(callbackArgs, kSettledValueArg)})
+            );
+            Runtime::Evaluator::InvokeCallable(resolve, CreatePyList({result}));
+          } catch (const std::exception& e) {
+            Runtime::Evaluator::InvokeCallable(
+              reject, CreatePyList({CreatePyString(e.what())})
+            );
+          }
+          return CreatePyNone();
         }
-        return CreatePyNone();
-      });
-      if (self->state == State::REJECTED) {
-        Runtime::EventLoop::Instance().EnqueueMicroTask(callback);
-      } else {
-        self->onRejectedCallbacks->Append(callback);
+      );
+
+      if (auto self = weakSelf.lock()) {
+        self->RegisterCallbacks(onFulfilled, onSettled);
       }
       return CreatePyNone();
     });
-  return CreatePyPromise(new_executor);
+  return CreatePyPromise(executor);
 }
-
-
 
 void PromiseKlass::Initialize() {
   if (IsInitialized()) {
@@ -184,13 +264,12 @@ PyObjPtr PromiseKlass::init(const PyObjPtr& /*typeObj*/, const PyObjPtr& args) {
 
 auto PromiseResolve(const PyObjPtr& args) -> PyObjPtr {
   auto argList = args->as<PyList>();
-  auto value = argList->GetItem(0);
+  auto value = argList->GetItem(kSettledValueArg);
   if (value->Klass() == PromiseKlass::Self()) {
     return value;
   }
-  auto executor = CreatePyNativeFunction([value](const PyObjPtr& args) {
-    auto argList = args->as<PyList>();
-    auto resolve = argList->GetItem(0);
+  auto executor = CreatePyNativeFunction([value](const PyObjPtr& executorArgs) {
+    auto resolve = ArgumentAt(executorArgs, kExecutorResolveArg);
     return Runtime::Evaluator::InvokeCallable(resolve, CreatePyList({value}));
   });
   return CreatePyPromise(executor);
@@ -198,12 +277,12 @@ auto PromiseResolve(const PyObjPtr& args) -> PyObjPtr {
 
 auto PromiseReject(const PyObjPtr& args) -> PyObjPtr {
   auto argList = args->as<PyList>();
-  auto reason = argList->GetItem(0);
-  auto executor = CreatePyNativeFunction([reason](const PyObjPtr& args) {
-    auto argList = args->as<PyList>();
-    auto reject = argList->GetItem(0);
-    return Runtime::Evaluator::InvokeCallable(reject, CreatePyList({reason}));
-  });
+  auto reason = argList->GetItem(kSettledValueArg);
+  auto executor =
+    CreatePyNativeFunction([reason](const PyObjPtr& executorArgs) {
+      auto reject = ArgumentAt(executorArgs, kExecutorRejectArg);
+      return Runtime::Evaluator::InvokeCallable(reject, CreatePyList({reason}));
+    });
   return CreatePyPromise(executor);
 }
 

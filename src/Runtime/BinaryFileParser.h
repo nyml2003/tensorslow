@@ -118,7 +118,8 @@ class BinaryFileParser {
       case Object::Literal::NONE:
         return Object::CreatePyNone();
       case Object::Literal::ZERO:
-        return Object::CreatePyInteger(0ULL);
+        // 0ULL 在 GCC 上会同时匹配 CreatePyInteger(uint64_t) 和 (int64_t)，显式指定 Index
+        return Object::CreatePyInteger(Index(0));
       case Object::Literal::CODE:
         return ReadCode();
       case Object::Literal::BYTES:

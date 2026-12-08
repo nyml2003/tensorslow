@@ -42,6 +42,7 @@ class Identifier : public INode {
       Object::CreatePyString("reshape"),
       Object::CreatePyString("Reshape"),
       Object::CreatePyString("len"),
+      Object::CreatePyString("intdiv"),
       Object::CreatePyString("__name__"),
       Object::CreatePyString("randint"),
       Object::CreatePyString("sleep"),

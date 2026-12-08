@@ -1,14 +1,14 @@
 #ifndef TENSORSLOW_OBJECT_COMMON_H
 #define TENSORSLOW_OBJECT_COMMON_H
 
-#include <gsl/gsl>
 #include <memory>
 
 
 namespace tensorslow::Object {
 
 class Klass;
-using KlassPtr = gsl::owner<Klass*>;
+// Klass 的生命周期是“函数内 static”，永不释放，这里只是非拥有指针。
+using KlassPtr = Klass*;
 
 class PyObject;
 using PyObjPtr = std::shared_ptr<PyObject>;

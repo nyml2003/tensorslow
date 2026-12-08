@@ -1,4 +1,8 @@
 #include "Runtime/EventLoop.h"
+
+#include <exception>
+#include <utility>
+
 #include "Object/Container/PyList.h"
 #include "Runtime/VirtualMachine.h"
 
@@ -10,43 +14,42 @@ EventLoop& EventLoop::Instance() {
 }
 
 void EventLoop::Run() {
-  running = true;
-  std::unique_lock<std::mutex> lock(queueMutex);  // 加锁提前到循环外
-  while (running) {
-    if (VirtualMachine::Instance().CurrentFrame() != nullptr) {
-      continue;
-    }
+  std::unique_lock<std::mutex> lock(queueMutex);
 
-    // 处理 micro task 队列
-    while (!microTaskQueue.empty()) {
-      auto task = microTaskQueue.front();
-      microTaskQueue.pop();
-      lock.unlock();
-      Evaluator::InvokeCallable(task, Object::CreatePyList());
-      lock.lock();
-    }
-
-    // 处理 macro task 队列
-    if (!macroTaskQueue.empty()) {
-      auto task = macroTaskQueue.front();
-      macroTaskQueue.pop();
-      lock.unlock();
-      Evaluator::InvokeCallable(task, Object::CreatePyList());
-      lock.lock();
-      continue;  // 确保再次处理 micro tasks（可选）
-    }
-
-    if (microTaskQueue.empty() && macroTaskQueue.empty()) {
-      running = false;  // 主动结束循环
-    } else {
-      taskConditionVar.wait(lock, [this] {
-        return !macroTaskQueue.empty() || !microTaskQueue.empty() || !running;
-      });
-    }
+  if (running) {
+    // 重入（任务里又调 Run）：交给外层的循环继续排空，直接返回
+    return;
   }
+  running = true;
+
+  while (running) {
+    if (microTaskQueue.empty() && macroTaskQueue.empty()) {
+      break;  // 没有任务了：虚拟机依赖这个语义，Run() 必须能返回
+    }
+
+    // 微任务优先；没有微任务时才取一个宏任务
+    auto& source =
+      microTaskQueue.empty() ? macroTaskQueue : microTaskQueue;
+    auto task = source.front();
+    source.pop();
+
+    lock.unlock();
+    try {
+      Evaluator::InvokeCallable(task, Object::CreatePyList());
+    } catch (...) {
+      // 任务抛异常：复位状态再往外抛，避免事件循环永远停在 running
+      lock.lock();
+      running = false;
+      throw;
+    }
+    lock.lock();
+  }
+
+  running = false;
 }
 
 void EventLoop::Stop() {
+  std::lock_guard<std::mutex> lock(queueMutex);
   running = false;
 }
 
@@ -58,7 +61,11 @@ void EventLoop::EnqueueTask(const Object::PyObjPtr& task) {
 void EventLoop::EnqueueMicroTask(const Object::PyObjPtr& task) {
   std::lock_guard<std::mutex> lock(queueMutex);
   microTaskQueue.push(task);
-  taskConditionVar.notify_one();
+}
+
+bool EventLoop::Idle() const {
+  std::lock_guard<std::mutex> lock(queueMutex);
+  return macroTaskQueue.empty() && microTaskQueue.empty();
 }
 
 }  // namespace tensorslow::Runtime

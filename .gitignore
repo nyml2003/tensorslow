@@ -25,3 +25,8 @@
 # clangd
 /.cache
 /compile_commands.json
+
+# nix
+/.direnv/
+/result
+/result-*

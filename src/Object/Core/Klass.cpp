@@ -183,7 +183,7 @@ PyObjPtr Klass::boolean(const PyObjPtr& obj) {
   auto lenFunc = obj->getattr(CreatePyString("__len__")->as<PyString>());
   if (lenFunc != nullptr) {
     auto len = Runtime::Evaluator::InvokeCallable(lenFunc, CreatePyList());
-    return len->ne(CreatePyInteger(0ULL));
+    return len->ne(CreatePyInteger(Index(0)));
   }
   return CreatePyBoolean(true);
 }

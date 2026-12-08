@@ -48,8 +48,9 @@ if __name__ == "__main__":
 
     # 构建路径
     build_dir = f"./build/{build_type}"
-    frontend_exe = os.path.join(build_dir, "tensorslow_compiler")
-    backend_exe = os.path.join(build_dir, "tensorslow_interpreter")
+    exe_suffix = ".exe" if os.name == "nt" else ""
+    frontend_exe = os.path.join(build_dir, "tensorslow_compiler" + exe_suffix)
+    backend_exe = os.path.join(build_dir, "tensorslow_interpreter" + exe_suffix)
 
     # 如果未指定测试文件编号，则提示用户选择
     if test_index is None:

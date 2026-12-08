@@ -1,5 +1,8 @@
 include(${tensorslow_dir}/test/unittest/Collections/List.cmake)
 include(${tensorslow_dir}/test/unittest/Collections/String.cmake)
+include(${tensorslow_dir}/test/unittest/Collections/Utf8String.cmake)
+include(${tensorslow_dir}/test/unittest/Collections/Utf8StringBuilder.cmake)
+include(${tensorslow_dir}/test/unittest/Collections/InlineArray.cmake)
 include(${tensorslow_dir}/test/unittest/Collections/Integer.cmake)
 include(${tensorslow_dir}/test/unittest/Collections/Decimal.cmake)
 include(${tensorslow_dir}/test/unittest/Collections/Matrix.cmake)

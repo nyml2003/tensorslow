@@ -13,7 +13,7 @@ PyInst::PyInst(ByteCode code, OperandKind operand)
   return code;
 }
 
-[[nodiscard]] OperandKind PyInst::Operand() const {
+[[nodiscard]] const OperandKind& PyInst::Operand() const {
   return operand;
 }
 

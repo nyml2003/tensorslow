@@ -310,6 +310,11 @@ void ParseByteCode(const PyCodePtr& code) {
           );
         }
       }
+      // 非法/未知 opcode：显式抛错，避免落到函数末尾的未定义行为
+      throw std::runtime_error(
+        "ParseByteCode(): unknown opcode " +
+        std::to_string(static_cast<int>(static_cast<ByteCode>(byte)))
+      );
     }());
   }
   code->SetInstructions(std::move(insts));
@@ -407,18 +412,35 @@ bool PyFrame::HasCaller() const {
 }
 
 PyObjPtr PyFrame::Eval() {  // NOLINT(readability-function-cognitive-complexity)
-  while (!Finished()) {
-    auto inst = Instruction();
-    auto byteCode = inst->Code();
-    auto oprt = inst->Operand();
-    if (Config::Has("verbose")) {
+  if (!isParsed) {
+    ParseByteCode(code);
+    isParsed = true;
+  }
+
+  // 热点路径：这些量每条指令都要用，必须在循环外算好。
+  // 原实现每条指令都要做一次 Config::Has("verbose") 的 map 查找、若干次
+  // shared_ptr 计数、一次 dynamic_pointer_cast（RTTI）和一个 std::variant 拷贝。
+  const bool verbose = Config::Has("verbose");
+  const PyListPtr insts = code->Instructions();
+  const PyListPtr consts = code->Consts();
+  const PyListPtr names = code->Names();
+  const PyDictPtr builtins = Runtime::VirtualMachine::Instance().Builtins();
+  const Index instCount = insts->Length();
+
+  while (programCounter < instCount) {
+    // 指令列表里只会放 PyInst（见 ParseByteCode），可以直接静态向下转型，
+    // 省掉每条指令一次 dynamic_pointer_cast + shared_ptr 计数
+    const auto* inst =
+      static_cast<const PyInst*>(insts->GetItemRef(programCounter).get());
+    const auto byteCode = inst->Code();
+    const auto& oprt = inst->Operand();
+    if (verbose) {
       PrintFrame(shared_from_this()->as<PyFrame>());
     }
     switch (byteCode) {
       case ByteCode::LOAD_CONST: {
         auto key = std::get<Index>(oprt);
-        auto value = Code()->Consts()->getitem(CreatePyInteger(key));
-        stack.Push(value);
+        stack.Push(consts->GetItemRef(key));
         NextProgramCounter();
         break;
       }
@@ -432,7 +454,7 @@ PyObjPtr PyFrame::Eval() {  // NOLINT(readability-function-cognitive-complexity)
       case ByteCode::STORE_FAST: {
         auto index = std::get<Index>(oprt);
         auto value = stack.Pop();
-        fastLocals->setitem(CreatePyInteger(index), value);
+        fastLocals->SetItem(index, value);
         NextProgramCounter();
         break;
       }
@@ -656,8 +678,7 @@ PyObjPtr PyFrame::Eval() {  // NOLINT(readability-function-cognitive-complexity)
       }
       case ByteCode::LOAD_FAST: {
         auto index = std::get<Index>(oprt);
-        auto value = fastLocals->GetItem(index);
-        stack.Push(value);
+        stack.Push(fastLocals->GetItemRef(index));
         NextProgramCounter();
         break;
       }
@@ -672,21 +693,13 @@ PyObjPtr PyFrame::Eval() {  // NOLINT(readability-function-cognitive-complexity)
       }
       case ByteCode::LOAD_GLOBAL: {
         auto index = std::get<Index>(oprt);
-        auto key = Code()->Names()->GetItem(index);
-        bool found = false;
-        PyObjPtr value = CreatePyNone();
-        if (globals->Contains(key)) {
-          found = true;
-          value = globals->getitem(key);
+        auto key = names->GetItemRef(index);
+        // 一次 TryGet 顶掉原来的 contains + getitem 两次哈希查询
+        PyObjPtr value = globals->TryGet(key);
+        if (value == nullptr) {
+          value = builtins->TryGet(key);
         }
-        if (!found &&
-            IsTrue(
-              Runtime::VirtualMachine::Instance().Builtins()->contains(key)
-            )) {
-          found = true;
-          value = Runtime::VirtualMachine::Instance().Builtins()->getitem(key);
-        }
-        if (!found) {
+        if (value == nullptr) {
           auto errorMessage = StringConcat(CreatePyList(
             {CreatePyString("NameError: name '"), key,
              CreatePyString("' is not defined")}
@@ -699,35 +712,25 @@ PyObjPtr PyFrame::Eval() {  // NOLINT(readability-function-cognitive-complexity)
       }
       case ByteCode::STORE_NAME: {
         auto index = std::get<Index>(oprt);
-        auto key = Code()->Names()->GetItem(index);
+        auto key = names->GetItemRef(index);
         auto value = stack.Pop();
-        locals->setitem(key, value);
+        locals->Put(key, value);
         NextProgramCounter();
         break;
       }
       case ByteCode::LOAD_NAME: {
         auto index = std::get<Index>(oprt);
-        auto key = Code()->Names()->GetItem(index);
-        // LEGB rule
-        // local -> enclosing -> global -> built-in
-        bool found = false;
-        PyObjPtr value = CreatePyNone();
-        if (IsTrue(locals->contains(key))) {
-          found = true;
-          value = locals->getitem(key);
+        auto key = names->GetItemRef(index);
+        // LEGB rule: local -> enclosing -> global -> built-in
+        // 每个作用域只用一次 TryGet（原实现是 contains + getitem 双重查询）
+        PyObjPtr value = locals->TryGet(key);
+        if (value == nullptr) {
+          value = globals->TryGet(key);
         }
-        if (!found && IsTrue(globals->contains(key))) {
-          found = true;
-          value = globals->getitem(key);
+        if (value == nullptr) {
+          value = builtins->TryGet(key);
         }
-        if (!found &&
-            IsTrue(
-              Runtime::VirtualMachine::Instance().Builtins()->contains(key)
-            )) {
-          found = true;
-          value = Runtime::VirtualMachine::Instance().Builtins()->getitem(key);
-        }
-        if (!found) {
+        if (value == nullptr) {
           throw std::runtime_error(
             "NameError: name '" + key->as<PyString>()->ToCppString() +
             "' is not defined"
@@ -744,7 +747,7 @@ PyObjPtr PyFrame::Eval() {  // NOLINT(readability-function-cognitive-complexity)
       }
       case ByteCode::LOAD_ATTR: {
         auto index = std::get<Index>(oprt);
-        auto key = Code()->Names()->GetItem(index);
+        auto key = names->GetItemRef(index);
         auto obj = stack.Pop();
         auto value = obj->getattr(key);
         if (value == nullptr) {
@@ -834,7 +837,7 @@ PyObjPtr PyFrame::Eval() {  // NOLINT(readability-function-cognitive-complexity)
       }
       case ByteCode::STORE_ATTR: {
         auto index = std::get<Index>(oprt);
-        auto key = Code()->Names()->GetItem(index);
+        auto key = names->GetItemRef(index);
         auto obj = stack.Pop();
         auto value = stack.Pop();
         obj->setattr(key, value);

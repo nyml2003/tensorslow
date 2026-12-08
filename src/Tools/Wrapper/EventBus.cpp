@@ -27,10 +27,22 @@ void EventBus::unsubscribe(EventId event_id) {
 }
 
 void EventBus::publish(EventType type, const std::string& data) {
-  std::lock_guard<std::mutex> lock(mtx);
-  auto& subscriptions_by_type = this->subscriptions[type];
-  for (const auto& subscription : subscriptions_by_type) {
-    subscription.callback(data);
+  // 先加锁把回调拷出来，再在锁外调用：回调里如果再次 subscribe/unsubscribe/
+  // publish（例如日志回调里报错再发一个 ERROR 事件），持锁调用会直接自死锁。
+  std::vector<Callback> callbacks;
+  {
+    std::lock_guard<std::mutex> lock(mtx);
+    auto it = subscriptions.find(type);
+    if (it == subscriptions.end()) {
+      return;
+    }
+    callbacks.reserve(it->second.size());
+    for (const auto& subscription : it->second) {
+      callbacks.push_back(subscription.callback);
+    }
+  }
+  for (const auto& callback : callbacks) {
+    callback(data);
   }
 }
 

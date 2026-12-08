@@ -1,4 +1,7 @@
 #include "Object/Number/PyInteger.h"
+
+#include <array>
+#include <utility>
 #include "ByteCode/ByteCode.h"
 #include "Collections/Integer/IntegerHelper.h"
 #include "Collections/String/BytesHelper.h"
@@ -11,17 +14,84 @@
 
 namespace tensorslow::Object {
 
+namespace {
+// 小整数缓存（同 CPython 的 [-5, 256]）：循环计数器、下标、小范围运算结果
+// 绝大多数都落在这个区间，缓存后每次运算省掉一次 PyInteger 堆分配。
+constexpr int64_t smallIntMin = -5;
+constexpr int64_t smallIntMax = 256;
+constexpr std::size_t smallIntCount =
+  static_cast<std::size_t>(smallIntMax - smallIntMin + 1);
+
+// 注意：这里只缓存“没有被语言层暴露为可变”的 PyInteger；
+// 解释器里所有算术都是产生新对象，不会原地修改，所以共享是安全的。
+const std::array<PyIntPtr, smallIntCount>& SmallIntCache() {
+  static const std::array<PyIntPtr, smallIntCount> cache = [] {
+    std::array<PyIntPtr, smallIntCount> arr{};
+    for (int64_t v = smallIntMin; v <= smallIntMax; ++v) {
+      arr[static_cast<std::size_t>(v - smallIntMin)] =
+        std::make_shared<PyInteger>(Collections::CreateIntegerWithI64(v));
+    }
+    return arr;
+  }();
+  return cache;
+}
+
+PyIntPtr SmallIntOrNull(int64_t value) {
+  if (value < smallIntMin || value > smallIntMax) {
+    return nullptr;
+  }
+  return SmallIntCache()[static_cast<std::size_t>(value - smallIntMin)];
+}
+}  // namespace
+
 PyIntPtr CreatePyInteger(Collections::Integer value) {
-  return std::make_shared<PyInteger>(value);
+  int64_t small = 0;
+  if (value.TryToI64(small)) {
+    if (auto cached = SmallIntOrNull(small); cached != nullptr) {
+      return cached;
+    }
+  }
+  // move：原实现这里是一次多余的 parts 深拷贝
+  return std::make_shared<PyInteger>(std::move(value));
 }
 
 PyIntPtr CreatePyInteger(uint64_t value) {
+  if (value <= static_cast<uint64_t>(smallIntMax)) {
+    if (auto cached = SmallIntOrNull(static_cast<int64_t>(value));
+        cached != nullptr) {
+      return cached;
+    }
+  }
   return std::make_shared<PyInteger>(Collections::CreateIntegerWithU64(value));
 }
 
 PyIntPtr CreatePyInteger(int64_t value) {
+  if (auto cached = SmallIntOrNull(value); cached != nullptr) {
+    return cached;
+  }
   return std::make_shared<PyInteger>(Collections::CreateIntegerWithI64(value));
 }
+
+
+namespace {
+// 两个操作数都能装进 int64 时，直接按 int64 计算，跳过 Collections::Integer
+// 大整数路径（那条路每次运算都要分配并拷贝一次 List<uint32_t>）。
+#if defined(__GNUC__) || defined(__clang__)
+#define TS_ADD_OVERFLOW(a, b, r) __builtin_add_overflow((a), (b), (r))
+#define TS_SUB_OVERFLOW(a, b, r) __builtin_sub_overflow((a), (b), (r))
+#define TS_MUL_OVERFLOW(a, b, r) __builtin_mul_overflow((a), (b), (r))
+#else
+#define TS_ADD_OVERFLOW(a, b, r) (1)
+#define TS_SUB_OVERFLOW(a, b, r) (1)
+#define TS_MUL_OVERFLOW(a, b, r) (1)
+#endif
+
+bool FastOperands(
+  const PyIntPtr& lhs, const PyIntPtr& rhs, int64_t& a, int64_t& b
+) {
+  return lhs->TryToI64(a) && rhs->TryToI64(b);
+}
+}  // namespace
 
 void IntegerKlass::Initialize() {
   InitKlass(CreatePyString("int")->as<PyString>(), Self());
@@ -63,6 +133,12 @@ PyObjPtr IntegerKlass::add(const PyObjPtr& lhs, const PyObjPtr& rhs) {
   }
   auto left = lhs->as<PyInteger>();
   auto right = rhs->as<PyInteger>();
+  int64_t a = 0;
+  int64_t b = 0;
+  int64_t sum = 0;
+  if (FastOperands(left, right, a, b) && TS_ADD_OVERFLOW(a, b, &sum) == 0) {
+    return CreatePyInteger(sum);
+  }
   return CreatePyInteger(left->value.Add(right->value));
 }
 
@@ -72,6 +148,12 @@ PyObjPtr IntegerKlass::sub(const PyObjPtr& lhs, const PyObjPtr& rhs) {
   }
   auto left = lhs->as<PyInteger>();
   auto right = rhs->as<PyInteger>();
+  int64_t a = 0;
+  int64_t b = 0;
+  int64_t diff = 0;
+  if (FastOperands(left, right, a, b) && TS_SUB_OVERFLOW(a, b, &diff) == 0) {
+    return CreatePyInteger(diff);
+  }
   return CreatePyInteger(left->value.Subtract(right->value));
 }
 
@@ -81,6 +163,12 @@ PyObjPtr IntegerKlass::mul(const PyObjPtr& lhs, const PyObjPtr& rhs) {
   }
   auto left = lhs->as<PyInteger>();
   auto right = rhs->as<PyInteger>();
+  int64_t a = 0;
+  int64_t b = 0;
+  int64_t product = 0;
+  if (FastOperands(left, right, a, b) && TS_MUL_OVERFLOW(a, b, &product) == 0) {
+    return CreatePyInteger(product);
+  }
   return CreatePyInteger(left->value.Multiply(right->value));
 }
 
@@ -219,6 +307,11 @@ PyObjPtr IntegerKlass::lt(const PyObjPtr& lhs, const PyObjPtr& rhs) {
   }
   auto left = lhs->as<PyInteger>();
   auto right = rhs->as<PyInteger>();
+  int64_t a = 0;
+  int64_t b = 0;
+  if (FastOperands(left, right, a, b)) {
+    return CreatePyBoolean(a < b);
+  }
   return CreatePyBoolean(left->value.LessThan(right->value));
 }
 

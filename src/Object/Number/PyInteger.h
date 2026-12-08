@@ -72,6 +72,11 @@ class PyInteger : public PyObject {
 
   [[nodiscard]] int64_t ToI64() const { return Collections::ToI64(value); }
 
+  // 不拷贝内部 parts 的快速取值，超出 int64 范围时返回 false
+  [[nodiscard]] bool TryToI64(int64_t& out) const {
+    return value.TryToI64(out);
+  }
+
   [[nodiscard]] bool LessThan(const PyObjPtr& other) const;
 
   [[nodiscard]] bool Equal(const PyObjPtr& other) const;
