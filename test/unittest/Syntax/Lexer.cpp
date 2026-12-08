@@ -184,11 +184,11 @@ TEST(LexerTest, BracesAndSemicolonsForLlOne) {
 TEST(LexerTest, ReportsErrorsWithPosition) {
   EXPECT_THROW(Lex("'unterminated"), std::runtime_error);
   EXPECT_THROW(Lex("/* unclosed"), std::runtime_error);
-  EXPECT_THROW(Lex("let x = 1 @ 2;"), std::runtime_error);
+  EXPECT_THROW(Lex("let x = 1 # 2;"), std::runtime_error);
   EXPECT_THROW(Lex("\"bad \\q\""), std::runtime_error);
 
   try {
-    Lex("let x = @;");
+    Lex("let x = #;");
     FAIL() << "应当抛出异常";
   } catch (const std::runtime_error& error) {
     const std::string message = error.what();

@@ -42,6 +42,7 @@ int BinaryPrecedence(TokenKind kind) {
     case TokenKind::Star:
     case TokenKind::Slash:
     case TokenKind::Percent:
+    case TokenKind::At:
       return 10;
     case TokenKind::StarStar:
       return 11;
@@ -615,8 +616,22 @@ AstId Parser::Primary() {
     case TokenKind::LParen: {
       Advance();
       const AstId expr = Expression();
+      if (!Match(TokenKind::Comma)) {
+        Expect(TokenKind::RParen, "')'");
+        return expr;
+      }
+      // 元组字面量 `(a, b)`：本语言没有元组，按列表处理
+      // （`Zeros((3, 3))` 这类把 shape 打包传参的写法因此可用）
+      const AstId id = Make(AstKind::ArrayLit, token);
+      astArena.AppendChild(id, expr);
+      while (!Check(TokenKind::RParen)) {
+        astArena.AppendChild(id, Expression());
+        if (!Match(TokenKind::Comma)) {
+          break;
+        }
+      }
       Expect(TokenKind::RParen, "')'");
-      return expr;
+      return id;
     }
     case TokenKind::LBracket:
       return ArrayLiteral();

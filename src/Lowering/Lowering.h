@@ -29,7 +29,8 @@ namespace tensorslow::Lowering {
  */
 [[nodiscard]] Object::PyCodePtr CompileJavaScript(
   std::string_view source,
-  const std::string& moduleName
+  const std::string& moduleName,
+  bool printIntermediate = false
 );
 
 }  // namespace tensorslow::Lowering

@@ -4,26 +4,26 @@
 
 #ifndef TENSORSLOW_ENGINE_INIT_H
 #define TENSORSLOW_ENGINE_INIT_H
+
 #include "Collections/String/BytesHelper.h"
-#include "Generation/Generator.h"
-#include "Lowering/Lowering.h"
 #include "IR/IRHelper.h"
-#include "Python3Lexer.h"
-#include "Python3Parser.h"
+#include "Lowering/Lowering.h"
+#include "Object/Runtime/PyCode.h"
+#include "Object/Runtime/PyFrame.h"
 #include "Runtime/BinaryFileParser.h"
 #include "Runtime/VirtualMachine.h"
 #include "Tools/Config/Config.h"
 #include "Tools/Config/Schema.h"
-#include "Tools/Terminal/IntermediateRepresentationTerminal.h"
 #include "Tools/Terminal/Terminal.h"
 #include "Tools/Terminal/VerboseTerminal.h"
-#include "antlr4-runtime.h"
 
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <string>
 
 namespace tensorslow {
+
 void DefineOption() {
   Schema::Accept({
     OptionConvention(
@@ -32,37 +32,18 @@ void DefineOption() {
         if (value.empty()) {
           return false;
         }
-        bool file_exists = std::filesystem::exists(value);
-        std::string extension =
+        const bool exists = std::filesystem::exists(value);
+        const std::string extension =
           std::filesystem::path(value).extension().string();
-        bool is_py = extension == ".py" || extension == ".pyc" ||
-                      extension == ".js";
-        bool is_regular = std::filesystem::is_regular_file(value);
-        return file_exists && is_py && is_regular;
+        const bool supported = extension == ".js" || extension == ".pyc";
+        return exists && supported && std::filesystem::is_regular_file(value);
       },
-      "", "单文件模式，指定要解析的文件"
-    ),
-    OptionConvention(
-      "syntax",
-      [](const std::string& value) {
-        return value == "js" || value == "python";
-      },
-      "python", "前端语法：python（ANTLR）或 js（手写前端）"
-    ),
-    OptionConvention(
-      "show_ast",
-      [](const std::string& value) { return value == "true" || value.empty(); },
-      "true", "是否显示抽象语法树"
+      "", "单文件模式，指定要解析的文件（.js 源码或 .pyc 字节码）"
     ),
     OptionConvention(
       "show_bc",
       [](const std::string& value) { return value == "true" || value.empty(); },
-      "true", "是否显示生成的code object"
-    ),
-    OptionConvention(
-      "show_tokens",
-      [](const std::string& value) { return value == "true" || value.empty(); },
-      "true", "是否显示词法分析结果"
+      "true", "是否显示生成的 code object"
     ),
     OptionConvention(
       "show_ir",
@@ -107,10 +88,9 @@ void DefineOption() {
 }
 
 void ValidateOptions() {
-  // 检查执行方式唯一性
-  int mode_count = Config::Has("interpret") + Config::Has("compile") +
-                   Config::Has("interpret_bytecode");
-  if (mode_count != 1) {
+  const int modeCount = Config::Has("interpret") + Config::Has("compile") +
+                        Config::Has("interpret_bytecode");
+  if (modeCount != 1) {
     ConsoleTerminal::get_instance().error(
       "错误: 必须指定且只能指定一个执行方式：--interpret、--compile 或 "
       "--interpret_bytecode"
@@ -119,7 +99,6 @@ void ValidateOptions() {
     exit(1);
   }
 
-  // 检查来源唯一性
   if (!(Config::Has("file") ^ Config::Has("source"))) {
     ConsoleTerminal::get_instance().error(
       "错误: 必须指定且只能指定一个来源：--file 或 --source"
@@ -128,7 +107,6 @@ void ValidateOptions() {
     exit(1);
   }
 
-  // 检查 source 与 interpret_bytecode 互斥
   if (Config::Has("source") && Config::Has("interpret_bytecode")) {
     ConsoleTerminal::get_instance().error(
       "错误: 当使用 --source 时，不能启用 --interpret_bytecode 模式"
@@ -137,33 +115,28 @@ void ValidateOptions() {
     exit(1);
   }
 
-  // 处理文件扩展名校验
-  if (Config::Has("file")) {
-    std::string file_path = Config::Get("file");
-    std::string ext = std::filesystem::path(file_path).extension().string();
-    std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
+  if (!Config::Has("file")) {
+    return;
+  }
 
-    std::string mode;
-    if (Config::Has("interpret"))
-      mode = "interpret";
-    else if (Config::Has("interpret_bytecode"))
-      mode = "interpret_bytecode";
-    else
-      mode = "compile";
-
-    const bool isJs = ext == ".js" && Config::Get("syntax") == "js";
-    if ((mode == "interpret" && ext != ".py" && !isJs) ||
-        (mode == "interpret_bytecode" && ext != ".pyc") ||
-        (mode == "compile" && ext != ".py")) {
-      ConsoleTerminal::get_instance().error(
-        "错误: " + mode +
-        " 模式要求文件扩展名为 .py（interpret/compile）或 "
-        ".pyc（interpret_bytecode），但当前文件为: " +
-        ext + ""
-      );
-      Schema::PrintUsage();
-      exit(1);
-    }
+  std::string extension =
+    std::filesystem::path(Config::Get("file")).extension().string();
+  std::transform(
+    extension.begin(), extension.end(), extension.begin(), ::tolower
+  );
+  const std::string mode = Config::Has("interpret")         ? "interpret"
+                           : Config::Has("interpret_bytecode")
+                             ? "interpret_bytecode"
+                             : "compile";
+  const std::string expected =
+    mode == "interpret_bytecode" ? ".pyc" : ".js";
+  if (extension != expected) {
+    ConsoleTerminal::get_instance().error(
+      "错误: " + mode + " 模式要求文件扩展名为 " + expected +
+      "，但当前文件为: " + extension
+    );
+    Schema::PrintUsage();
+    exit(1);
   }
 }
 
@@ -171,22 +144,6 @@ void InitRuntimeSupport() {
   Object::LoadBootstrapClasses();
   Object::LoadRuntimeSupportClasses();
   IR::RegisterIRClasses();
-}
-
-antlr4::ANTLRInputStream* CreateANTLRInputStream() {
-  if (Config::Has("file")) {
-    ConsoleTerminal::get_instance().info("文件名: " + Config::Get("file") + "");
-    std::ifstream file(Config::Get("file"));
-    return new antlr4::ANTLRInputStream(file);
-  }
-  if (Config::Has("source")) {
-    return new antlr4::ANTLRInputStream(Config::Get("source"));
-  }
-  throw std::runtime_error("未指定文件或源码");
-}
-
-void DestroyANTLRInputStream(antlr4::ANTLRInputStream* input) {
-  delete input;
 }
 
 std::string ReadSourceText() {
@@ -199,56 +156,23 @@ std::string ReadSourceText() {
   return Config::Get("source");
 }
 
-// 新前端：类 JS 语法 → 词法/语法/降级 → 字节码，全程不经过 ANTLR
-Object::PyCodePtr CompileJavaScript(const std::string& source,
-                                    const std::string& moduleName) {
-  return Lowering::CompileJavaScript(source, moduleName);
-}
-
-Object::PyCodePtr Compile(antlr4::ANTLRInputStream* inputStream) {
-  Python3Lexer lexer(inputStream);
-  antlr4::CommonTokenStream tokens(&lexer);
-  Python3Parser parser(&tokens);
-
-  antlr4::tree::ParseTree* tree = parser.file_input();
-
-  //  // 打印词法
-  if (Config::Has("show_tokens")) {
-    for (const auto& token : tokens.getTokens()) {
-      LexicalAnalysisTerminal::get_instance().info(token->toString());
-    }
-    ConsoleTerminal::get_instance().info("词法单元流生成完毕");
-  }
-  if (Config::Has("show_ast")) {
-    SyntaxAnalysisTerminal::get_instance().info(tree->toStringTree(&parser));
-    ConsoleTerminal::get_instance().info(
-      "抽象语法树生成完毕"
-    );
-  }
-  std::string moduleName = Config::Has("file")     ? Config::Get("file")
-                           : Config::Has("source") ? "temporaryModule"
-                                                   : "unreached";
-  Generation::Generator visitor(tensorslow::Object::CreatePyString(moduleName));
-
-  visitor.visit(tree);
-  visitor.Visit();
-  visitor.Emit();
-  if (Config::Has("show_ir")) {
-    visitor.Print();
-    IntermediateRepresentationTerminal::get_instance().terminate();
-    ConsoleTerminal::get_instance().info("中间代码树生成完毕");
-  }
-  auto code = visitor.Code();
+// 类 JS 源码 → 词法/语法/降级 → 字节码
+Object::PyCodePtr Compile(const std::string& source, const std::string& moduleName) {
+  auto code = Lowering::CompileJavaScript(
+    source, moduleName, Config::Has("show_ir")
+  );
   if (Config::Has("show_bc")) {
-    VerboseTerminal::get_instance().switch_strategy(
-      std::make_unique<ProxyTerminalStrategy>(&BytecodeTerminal::get_instance())
-    );
     Object::PrintCode(code);
   }
   return code;
 }
 
 void Interpret(const tensorslow::Object::PyCodePtr& code) {
+  if (Config::Has("verbose")) {
+    VerboseTerminal::get_instance().switch_strategy(
+      std::make_unique<ProxyTerminalStrategy>(&VerboseTerminal::get_instance())
+    );
+  }
   try {
     tensorslow::Runtime::VirtualMachine::Run(code);
   } catch (const std::exception& e) {
@@ -258,41 +182,31 @@ void Interpret(const tensorslow::Object::PyCodePtr& code) {
   }
 }
 
+std::string ModuleName() {
+  return Config::Has("file") ? Config::Get("file") : "temporaryModule";
+}
+
 void HandleInterpret() {
-  const std::string moduleName = Config::Has("file") ? Config::Get("file")
-                                                   : "temporaryModule";
-  if (Config::Get("syntax") == "js") {
-    auto code = CompileJavaScript(ReadSourceText(), moduleName);
-    if (Config::Has("show_bc")) {
-      Object::PrintCode(code);
-    }
-    Interpret(code);
-    return;
-  }
-  auto* inputStream = CreateANTLRInputStream();
-  auto code = Compile(inputStream);
-  DestroyANTLRInputStream(inputStream);
+  auto code = Compile(ReadSourceText(), ModuleName());
   Interpret(code);
 }
 
 void HandleInterpretBytecode() {
-  auto filename = Config::Get("file");
-  tensorslow::Runtime::BinaryFileParser parser(filename);
+  tensorslow::Runtime::BinaryFileParser parser(Config::Get("file"));
   auto code = parser.Parse();
   Interpret(code);
 }
 
 void HandleCompile() {
-  auto* inputStream = CreateANTLRInputStream();
-  auto code = Compile(inputStream);
-  DestroyANTLRInputStream(inputStream);
-  if (Config::Has("file")) {
-    auto data = code->_serialize_()->as<tensorslow::Object::PyBytes>();
-    const auto& bytes = data->Value();
-    auto filePath = Config::Get("file");
-    auto writePath = std::filesystem::path(filePath).replace_extension(".pyc");
-    tensorslow::Collections::Write(bytes, writePath.string());
+  auto code = Compile(ReadSourceText(), ModuleName());
+  if (!Config::Has("file")) {
+    throw std::runtime_error("--compile 需要 --file");
   }
+  auto data = code->_serialize_()->as<tensorslow::Object::PyBytes>();
+  const auto& bytes = data->Value();
+  auto writePath =
+    std::filesystem::path(Config::Get("file")).replace_extension(".pyc");
+  tensorslow::Collections::Write(bytes, writePath.string());
 }
 
 }  // namespace tensorslow

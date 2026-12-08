@@ -23,7 +23,6 @@
         # 想上 modules 时：换成 pkgs.gcc15（或 pkgs.clang_20），
         # 同时把下面 mkPackage 的 cxxStandard 改成 "23"。
         gcc = pkgs.gcc;
-        jdk = pkgs.jdk;         # 仅 ANTLR 代码生成需要，改手写 parser 后可删
         python = pkgs.python3;
         gtest = pkgs.gtest;
       };
@@ -80,7 +79,6 @@
               pkgs.cmake
               pkgs.ninja
               tk.gcc
-              tk.jdk
               tk.python
               tk.gtest        # 让 find_package(GTest) 直接命中，不用联网 FetchContent
               pkgs.clang-tools # 仓库自带 .clangd / .clang-tidy / .clang-format

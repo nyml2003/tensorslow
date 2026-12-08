@@ -68,6 +68,8 @@ IR::Binary::Operator ToBinaryOperator(TokenKind kind) {
       return IR::Binary::Operator::RSHIFT;
     case TokenKind::StarStar:
       return IR::Binary::Operator::POWER;
+    case TokenKind::At:
+      return IR::Binary::Operator::MATMUL;
     default:
       throw std::runtime_error(
         std::string("降级不支持该二元运算符: ") + Syntax::ToString(kind)
@@ -456,11 +458,35 @@ class Lowerer {
           ToUnaryOperator(node.op), Expression(node.firstChild), context_
         );
       case AstKind::Binary:
-      case AstKind::Logical:
+      case AstKind::Logical: {
+        const AstId leftId = node.firstChild;
+        const AstId rightId = Next(leftId);
+        // 与 null 的比较必须是身份比较：值比较会调用 Klass::eq，
+        // 而 Matrix 之类并没有与 None 的值比较语义（会直接抛错）
+        const bool involvesNull =
+          arena_.Get(leftId).kind == AstKind::NullLit ||
+          arena_.Get(rightId).kind == AstKind::NullLit;
+        if (involvesNull) {
+          switch (node.op) {
+            case TokenKind::EqEq:
+            case TokenKind::StrictEq:
+              return IR::CreateBinary(IR::Binary::Operator::IS,
+                                      Expression(leftId), Expression(rightId),
+                                      context_);
+            case TokenKind::NotEq:
+            case TokenKind::StrictNotEq:
+              return IR::CreateBinary(IR::Binary::Operator::IS_NOT,
+                                      Expression(leftId), Expression(rightId),
+                                      context_);
+            default:
+              break;
+          }
+        }
         return IR::CreateBinary(
-          ToBinaryOperator(node.op), Expression(node.firstChild),
-          Expression(Next(node.firstChild)), context_
+          ToBinaryOperator(node.op), Expression(leftId), Expression(rightId),
+          context_
         );
+      }
       case AstKind::Call: {
         auto callee = Expression(node.firstChild);
         auto args = Object::CreatePyList();
@@ -581,7 +607,8 @@ IR::INodePtr LowerProgram(
 
 Object::PyCodePtr CompileJavaScript(
   std::string_view source,
-  const std::string& moduleName
+  const std::string& moduleName,
+  bool printIntermediate
 ) {
   NameTable names;
   Syntax::LexResult lexResult;
@@ -595,6 +622,9 @@ Object::PyCodePtr CompileJavaScript(
 
   auto module =
     LowerProgram(arena, root, names, Object::CreatePyString(moduleName));
+  if (printIntermediate) {
+    module->print();
+  }
 
   auto codeList = Object::CreatePyList();
   module->visit(codeList);

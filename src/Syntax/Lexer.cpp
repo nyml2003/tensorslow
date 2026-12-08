@@ -496,6 +496,9 @@ LexResult Lexer::Tokenize() {
       case '^':
         kind = TokenKind::Caret;
         break;
+      case '@':
+        kind = TokenKind::At;
+        break;
       default:
         ErrorAt(startLine, startColumn, std::string("非法字符: '") + c + "'");
     }
@@ -650,6 +653,8 @@ const char* ToString(TokenKind kind) {
       return "++";
     case TokenKind::MinusMinus:
       return "--";
+    case TokenKind::At:
+      return "@";
   }
   return "Unknown";
 }

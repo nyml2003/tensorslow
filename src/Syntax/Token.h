@@ -91,6 +91,7 @@ enum class TokenKind : std::uint8_t {
   PercentAssign,
   PlusPlus,
   MinusMinus,
+  At,          // @ 矩阵乘法
 };
 
 /**

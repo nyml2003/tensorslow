@@ -2,7 +2,7 @@
 """类 JS 语料的测试入口。
 
 每个用例是 test/js/<name>/main.js + <name>.expected，
-用新前端（--syntax=js）跑出 stdout 后与期望逐行比较。
+用类 JS 前端跑出 stdout 后与期望逐行比较。
 """
 import os
 import subprocess
@@ -37,7 +37,7 @@ def main():
             continue
 
         result = subprocess.run(
-            [TS_ENGINE, "--file=" + source, "--interpret", "--syntax=js"],
+            [TS_ENGINE, "--file=" + source, "--interpret"],
             capture_output=True, text=True,
         )
         expected = open(expected_path, encoding="utf-8").read()

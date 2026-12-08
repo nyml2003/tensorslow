@@ -156,6 +156,13 @@ PyObjPtr Klass::gt(const PyObjPtr& lhs, const PyObjPtr& rhs) {
 }
 
 PyObjPtr Klass::eq(const PyObjPtr& lhs, const PyObjPtr& rhs) {
+  // 没定义 __eq__ 时退化为身份比较。
+  // 这与 Python 的默认 object.__eq__、以及 JS 里对象用 === 比较都是同一语义，
+  // 也避免了 `x is None` 这类写法在自定义对象上直接抛 AttributeError。
+  auto eqFunc = lhs->getattr(CreatePyString("__eq__")->as<PyString>());
+  if (eqFunc == nullptr) {
+    return CreatePyBoolean(lhs.get() == rhs.get());
+  }
   return Invoke(lhs, CreatePyString("__eq__"), CreatePyList({rhs}));
 }
 
